@@ -6,13 +6,9 @@ license.workspace = true
 version.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-base64        = { workspace = true }
-ed25519-dalek = { workspace = true }
-misstep       = { workspace = true }
-sha2          = { workspace = true }
-
-[build-dependencies]
-base64 = { workspace = true }
+minisign-verify = { workspace = true }
+misstep         = { workspace = true }
+sha2            = { workspace = true }
 
 [lints]
 workspace = true

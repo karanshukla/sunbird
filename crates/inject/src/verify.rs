@@ -4,42 +4,38 @@
 //! The CRC-32s in `version.json` catch a captive portal or a cut-off
 //! transfer, but they come from the same site as the files, so whoever can
 //! change what the site serves can list a CRC for any DLL they like and the
-//! launcher loads it into Discord. CI signs `version.json` with an Ed25519 key
-//! only the release workflow holds (`version.json.sig`, base64), and lists a
+//! launcher loads it into Discord. CI signs `version.json` with a minisign key
+//! only the release workflow holds (`version.json.minisig`), and lists a
 //! SHA-256 for each loader and launcher beside the CRCs. The launcher installs
 //! nothing the signed manifest doesn't name by SHA-256.
 
-use base64::Engine as _;
-use ed25519_dalek::{
+use minisign_verify::{
+   PublicKey,
    Signature,
-   VerifyingKey,
 };
 use sha2::{
    Digest as _,
    Sha256,
 };
 
-/// The release workflow's public key, from `crates/inject/update-key.pub`
-/// (`build.rs`).
-const UPDATE_KEY: [u8; 32] = *include_bytes!(concat!(env!("OUT_DIR"), "/update-key.bin"));
+/// The release workflow's minisign public key. The launcher doesn't build
+/// without it, since one that skipped the check would install whatever the
+/// site lists.
+const UPDATE_KEY: &str = include_str!("../update-key.pub");
 
-/// Whether `signature` (base64, as CI writes `version.json.sig`) is the
-/// release key's signature of exactly `manifest`.
+/// Whether `signature` (a `.minisig` file) is the release key's signature of
+/// exactly `manifest`.
 pub fn signed(manifest: &str, signature: &str) -> bool {
-   signed_by(&UPDATE_KEY, manifest, signature)
+   signed_by(UPDATE_KEY, manifest, signature)
 }
 
-fn signed_by(key: &[u8; 32], manifest: &str, signature: &str) -> bool {
-   let Ok(key) = VerifyingKey::from_bytes(key) else {
+fn signed_by(key: &str, manifest: &str, signature: &str) -> bool {
+   let (Ok(key), Ok(signature)) = (PublicKey::decode(key), Signature::decode(signature)) else {
       return false;
    };
-   let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(signature.trim()) else {
-      return false;
-   };
-   let Ok(signature) = Signature::from_slice(&bytes) else {
-      return false;
-   };
-   key.verify_strict(manifest.as_bytes(), &signature).is_ok()
+   // Legacy signatures cover the file itself rather than its BLAKE2b hash.
+   // minisign hasn't made them by default since 0.10, and CI never does.
+   key.verify(manifest.as_bytes(), &signature, false).is_ok()
 }
 
 /// Lowercase hex SHA-256 of `bytes`.
@@ -77,60 +73,43 @@ pub fn listed_sha256<'a>(manifest: &'a str, table: &str, file: &str) -> Option<&
 
 #[cfg(test)]
 mod tests {
-   use ed25519_dalek::{
-      Signer as _,
-      SigningKey,
-   };
-
    use super::*;
 
-   fn key() -> SigningKey {
-      SigningKey::from_bytes(&[7; 32])
-   }
+   /// A throwaway key, and what `rsign sign` (minisign's Rust port, the same
+   /// format CI's `minisign -S` writes) made of `MANIFEST` with it.
+   const KEY: &str = "untrusted comment: minisign public key: \
+                      879DEB30D2BADC5E\nRWRe3LrSMOudh5PRyaqRejqwRmKjgWxrAEZyUmb0GKw1EJb2OmAsU+z1\n";
+   const SIGNATURE: &str = "untrusted comment: signature from rsign secret key\n\
+                            RURe3LrSMOudh13hasl7S3FNX1k2Gu08OsuLt1DXF3vK/\
+                            Jqm1NcTP3hMfVmNprH+O4MCzvR2n7y0bAQKmVvOtHO7yeKE6h4z5g0=\n\
+                            trusted comment: fixture\n\
+                            POfRE9vAUeBxczW16he89FaDABl8c7kIGDtDDpb5a62SNWtHMGKYy0i8288huLiKT8Tl1AEskuVef0gwAM7NBQ==\n";
+   const MANIFEST: &str = "{\"loader\": \"1\"}\n";
 
-   fn sign(manifest: &str) -> String {
-      base64::engine::general_purpose::STANDARD.encode(key().sign(manifest.as_bytes()).to_bytes())
+   #[test]
+   fn the_release_key_parses() {
+      assert!(PublicKey::decode(UPDATE_KEY).is_ok());
    }
 
    #[test]
-   fn accepts_the_release_keys_signature() {
-      let public = key().verifying_key().to_bytes();
-      let manifest = "{\"loader\": \"1\"}\n";
-      assert!(signed_by(&public, manifest, &sign(manifest)));
-      // `base64 -w0` leaves no newline, but a file saved by hand may.
-      assert!(signed_by(
-         &public,
-         manifest,
-         &format!("{}\n", sign(manifest))
-      ));
-   }
-
-   /// What CI's `openssl pkeyutl -sign -rawin` writes, from a throwaway key:
-   /// the formats line up, not just this crate with itself.
-   #[test]
-   fn accepts_an_openssl_signature() {
-      let public = [
-         0x56, 0xD9, 0xC5, 0xDC, 0x59, 0xF0, 0xA4, 0x0B, 0xE6, 0x3B, 0x39, 0x71, 0xA1, 0x28, 0x08,
-         0x25, 0x76, 0x7E, 0x13, 0x0E, 0x2B, 0xCB, 0x32, 0x5C, 0xFC, 0xD7, 0x3F, 0x07, 0x41, 0x0D,
-         0x0B, 0x52,
-      ];
-      let signature =
-         "0fl0v6BIg4Kz62W6VvnMSbzxHnEeN9OTChpUFnCPCO+SKYykxXcxk4LeTZc0PxoK5R1/8dgriXLSzwBMZ2CiDg==";
-      assert!(signed_by(&public, "{\"loader\": \"1\"}\n", signature));
-      assert!(!signed_by(&public, "{\"loader\": \"1\"}", signature));
+   fn accepts_the_keys_signature() {
+      assert!(signed_by(KEY, MANIFEST, SIGNATURE));
    }
 
    #[test]
    fn refuses_anything_else() {
-      let public = key().verifying_key().to_bytes();
-      let manifest = "{\"loader\": \"1\"}\n";
-      let signature = sign(manifest);
-      assert!(!signed_by(&public, "{\"loader\": \"2\"}\n", &signature));
-      assert!(!signed_by(&public, manifest, ""));
-      assert!(!signed_by(&public, manifest, "not base64!"));
-      assert!(!signed_by(&public, manifest, "AAAA"));
-      let other = SigningKey::from_bytes(&[8; 32]).verifying_key().to_bytes();
-      assert!(!signed_by(&other, manifest, &signature));
+      assert!(!signed_by(KEY, "{\"loader\": \"2\"}\n", SIGNATURE));
+      assert!(!signed_by(KEY, "{\"loader\": \"1\"}", SIGNATURE));
+      assert!(!signed_by(KEY, MANIFEST, ""));
+      assert!(!signed_by(KEY, MANIFEST, "<html>captive portal</html>"));
+      // The trusted comment is signed too.
+      let retold = SIGNATURE.replace("trusted comment: fixture", "trusted comment: other");
+      assert!(!signed_by(KEY, MANIFEST, &retold));
+      // Another valid key.
+      let other =
+         "untrusted comment: other\nRWTVQMJqjhuQxERMIgS2NR1v6RYQJhCRdkfuAEaB9d709clNmrWBS99q\n";
+      assert!(PublicKey::decode(other).is_ok());
+      assert!(!signed_by(other, MANIFEST, SIGNATURE));
    }
 
    #[test]

@@ -657,15 +657,15 @@ mod windows {
       }
    }
 
-   /// The site's `version.json`, once its `version.json.sig` shows the
+   /// The site's `version.json`, once its `version.json.minisig` shows the
    /// release workflow signed it (`verify.rs`). A local test server from
    /// `SUNBIRD_SITE` signs nothing, so its manifest is taken as it is.
    fn manifest(site: &str) -> misstep::Result<String> {
       let manifest = crate::http::text(&format!("{site}/version.json"), Duration::from_secs(10))?;
       if site.starts_with("https://") {
          let signature =
-            crate::http::text(&format!("{site}/version.json.sig"), Duration::from_secs(10))
-               .context("fetching version.json.sig")?;
+            crate::http::text(&format!("{site}/version.json.minisig"), Duration::from_secs(10))
+               .context("fetching version.json.minisig")?;
          if !crate::verify::signed(&manifest, &signature) {
             misstep::bail!("version.json isn't signed by Sunbird's release key");
          }

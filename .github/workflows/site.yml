@@ -153,24 +153,25 @@ jobs:
       - run: nix develop --command node web/tools/bundle-plugins.ts
         env:
           ESBUILD: node_modules/.bin/esbuild
-      # The Windows launcher only trusts a version.json this key signed (crates/inject/src/verify.rs). Checking
-      # against update-key.pub stops a deploy whose signature no launcher would accept.
+      # The Windows and Linux launchers only trust a version.json this key signed (crates/inject/src/verify.rs,
+      # scripts/sunbird-linux.sh). Verifying against update-key.pub, and checking the Linux script carries the same
+      # key, stops a deploy whose signature no launcher would accept.
+      - run: sudo apt-get install -y --no-install-recommends minisign
       - run: |
           umask 077
-          key="$RUNNER_TEMP/update-key.pem"
-          sig="$RUNNER_TEMP/version.json.sig.bin"
-          trap 'rm -f "$key" "$sig"' EXIT
+          key="$RUNNER_TEMP/update.key"
+          trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SUNBIRD_UPDATE_KEY" > "$key"
-          openssl pkeyutl -sign -rawin -inkey "$key" -in web/version.json -out "$sig"
-          openssl pkeyutl -verify -rawin -pubin -inkey crates/inject/update-key.pub -in web/version.json -sigfile "$sig"
-          base64 -w0 "$sig" > web/version.json.sig
+          minisign -S -s "$key" -m web/version.json -t "sunbird ${GITHUB_SHA}"
+          minisign -V -p crates/inject/update-key.pub -m web/version.json
+          [ "$(sed -n 's/^update_key=//p' scripts/sunbird-linux.sh)" = "$(sed -n 2p crates/inject/update-key.pub)" ]
         env:
           SUNBIRD_UPDATE_KEY: ${{ secrets.SUNBIRD_UPDATE_KEY }}
       - run: |
           mkdir -p dist
           touch dist/.nojekyll
-          cp -r web/pkg web/plugins web/version.json web/version.json.sig dist/
-          tar czf dist/site.tar.gz -C web pkg plugins version.json version.json.sig
+          cp -r web/pkg web/plugins web/version.json web/version.json.minisig dist/
+          tar czf dist/site.tar.gz -C web pkg plugins version.json version.json.minisig
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist
