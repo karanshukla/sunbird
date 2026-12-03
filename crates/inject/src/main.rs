@@ -653,9 +653,32 @@ mod windows {
                 antivirus can also block the download.",
             ))
          },
+         // A tampered or wrongly signed site is worth telling the user about,
+         // unlike being offline, though Discord still starts with the loader
+         // that's already installed.
+         Err(err) if err.downcast_ref::<Unsigned>().is_some() => {
+            alert(&format!(
+               "Sunbird didn't update, because the update it was offered isn't signed by \
+                Sunbird's release key. Discord will start with the version you already \
+                have.\n\nDetails: {err}"
+            ));
+            Ok(Some(dll))
+         },
          _ => Ok(Some(dll)),
       }
    }
+
+   /// `version.json` failed its signature check (`manifest`).
+   #[derive(Debug)]
+   struct Unsigned;
+
+   impl std::fmt::Display for Unsigned {
+      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+         f.write_str("version.json isn't signed by Sunbird's release key")
+      }
+   }
+
+   impl std::error::Error for Unsigned {}
 
    /// The site's `version.json`, once its `version.json.minisig` shows the
    /// release workflow signed it (`verify.rs`). A local test server from
@@ -667,7 +690,7 @@ mod windows {
             crate::http::text(&format!("{site}/version.json.minisig"), Duration::from_secs(10))
                .context("fetching version.json.minisig")?;
          if !crate::verify::signed(&manifest, &signature) {
-            misstep::bail!("version.json isn't signed by Sunbird's release key");
+            return Err(Unsigned.into());
          }
       }
       Ok(manifest)

@@ -1143,6 +1143,8 @@ version = "0.6.7"
 dependencies = [
  "minisign-verify",
  "misstep",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
 ]
 

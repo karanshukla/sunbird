@@ -1,6 +1,9 @@
 name: site
 on:
   workflow_call:
+    secrets:
+      SUNBIRD_UPDATE_KEY:
+        required: true
   workflow_dispatch:
 permissions:
   contents: read
@@ -164,7 +167,7 @@ jobs:
           printf '%s\n' "$SUNBIRD_UPDATE_KEY" > "$key"
           minisign -S -s "$key" -m web/version.json -t "sunbird ${GITHUB_SHA}"
           minisign -V -p crates/inject/update-key.pub -m web/version.json
-          [ "$(sed -n 's/^update_key=//p' scripts/sunbird-linux.sh)" = "$(sed -n 2p crates/inject/update-key.pub)" ]
+          [ "$(grep -m1 '^update_key=' scripts/sunbird-linux.sh | cut -d= -f2-)" = "$(sed -n 2p crates/inject/update-key.pub)" ]
         env:
           SUNBIRD_UPDATE_KEY: ${{ secrets.SUNBIRD_UPDATE_KEY }}
       - run: |

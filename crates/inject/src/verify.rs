@@ -9,6 +9,8 @@
 //! SHA-256 for each loader and launcher beside the CRCs. The launcher installs
 //! nothing the signed manifest doesn't name by SHA-256.
 
+use std::collections::HashMap;
+
 use minisign_verify::{
    PublicKey,
    Signature,
@@ -21,6 +23,12 @@ use sha2::{
 /// The release workflow's minisign public key. The launcher doesn't build
 /// without it, since one that skipped the check would install whatever the
 /// site lists.
+///
+/// Installed launchers only update through a manifest this key signed, so CI
+/// checking the new key can't catch a rotation that strands them. To rotate,
+/// ship a launcher carrying the new key in a release still signed with the
+/// old one, and switch the secret only once installed launchers have moved
+/// over. A lost key leaves them to a manual reinstall.
 const UPDATE_KEY: &str = include_str!("../update-key.pub");
 
 /// Whether `signature` (a `.minisig` file) is the release key's signature of
@@ -49,26 +57,26 @@ pub fn sha256(bytes: &[u8]) -> String {
       })
 }
 
+/// The SHA-256 tables of `version.json`. Everything else in it is ignored.
+#[derive(serde::Deserialize)]
+struct Hashes<'a> {
+   #[serde(borrow, default)]
+   loader_sha256:   HashMap<&'a str, &'a str>,
+   #[serde(borrow, default)]
+   launcher_sha256: HashMap<&'a str, &'a str>,
+}
+
 /// The SHA-256 `version.json` lists for `file` in its `table` object
 /// (`loader_sha256` or `launcher_sha256`), lowercase hex.
 pub fn listed_sha256<'a>(manifest: &'a str, table: &str, file: &str) -> Option<&'a str> {
-   let key = format!("\"{table}\"");
-   let rest = manifest[manifest.find(&key)? + key.len()..]
-      .trim_start()
-      .strip_prefix(':')?
-      .trim_start()
-      .strip_prefix('{')?;
-   // The tables hold only `"name": "hex"` pairs, so the first `}` ends it.
-   let body = &rest[..rest.find('}')?];
-   let key = format!("\"{file}\"");
-   let value = body[body.find(&key)? + key.len()..]
-      .trim_start()
-      .strip_prefix(':')?
-      .trim_start()
-      .strip_prefix('"')?;
-   let hex = value.get(..64)?;
-   (value[64..].starts_with('"') && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
-      .then_some(hex)
+   let hashes: Hashes<'a> = serde_json::from_str(manifest).ok()?;
+   let hex = *match table {
+      "loader_sha256" => hashes.loader_sha256,
+      "launcher_sha256" => hashes.launcher_sha256,
+      _ => return None,
+   }
+   .get(file)?;
+   (hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(hex)
 }
 
 #[cfg(test)]
