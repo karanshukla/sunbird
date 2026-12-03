@@ -20,30 +20,44 @@ use sha2::{
    Sha256,
 };
 
-/// The release workflow's minisign public key. The launcher doesn't build
-/// without it, since one that skipped the check would install whatever the
-/// site lists.
+/// The minisign public keys the launcher trusts, each an `untrusted comment:`
+/// line and its base64 key, as `minisign -G` writes them. The launcher doesn't
+/// build without the file, since one that skipped the check would install
+/// whatever the site lists.
 ///
-/// Installed launchers only update through a manifest this key signed, so CI
-/// checking the new key can't catch a rotation that strands them. To rotate,
-/// ship a launcher carrying the new key in a release still signed with the
-/// old one, and switch the secret only once installed launchers have moved
-/// over. A lost key leaves them to a manual reinstall.
-const UPDATE_KEY: &str = include_str!("../update-key.pub");
+/// Installed launchers only update through a manifest one of their keys
+/// signed, so a new key is added beside the old one first: a release still
+/// signed with the old key ships launchers that trust both, and fresh
+/// installs from it verify that same release. Once installed launchers have
+/// updated, a later release switches `SUNBIRD_UPDATE_KEY` to the new key and
+/// drops the old one from this file. A launcher that skipped the overlap
+/// release, or a lost key, needs a reinstall.
+const UPDATE_KEYS: &str = include_str!("../update-key.pub");
 
-/// Whether `signature` (a `.minisig` file) is the release key's signature of
+/// Whether `signature` (a `.minisig` file) is one trusted key's signature of
 /// exactly `manifest`.
 pub fn signed(manifest: &str, signature: &str) -> bool {
-   signed_by(UPDATE_KEY, manifest, signature)
+   signed_by_any(UPDATE_KEYS, manifest, signature)
 }
 
-fn signed_by(key: &str, manifest: &str, signature: &str) -> bool {
-   let (Ok(key), Ok(signature)) = (PublicKey::decode(key), Signature::decode(signature)) else {
+/// The base64 key lines of a public key file holding one or more keys.
+fn keys(file: &str) -> impl Iterator<Item = &str> {
+   file
+      .lines()
+      .map(str::trim)
+      .filter(|line| !line.is_empty() && !line.starts_with("untrusted comment:"))
+}
+
+fn signed_by_any(keys_file: &str, manifest: &str, signature: &str) -> bool {
+   let Ok(signature) = Signature::decode(signature) else {
       return false;
    };
    // Legacy signatures cover the file itself rather than its BLAKE2b hash.
    // minisign hasn't made them by default since 0.10, and CI never does.
-   key.verify(manifest.as_bytes(), &signature, false).is_ok()
+   keys(keys_file).any(|key| {
+      PublicKey::from_base64(key)
+         .is_ok_and(|key| key.verify(manifest.as_bytes(), &signature, false).is_ok())
+   })
 }
 
 /// Lowercase hex SHA-256 of `bytes`.
@@ -95,29 +109,34 @@ mod tests {
    const MANIFEST: &str = "{\"loader\": \"1\"}\n";
 
    #[test]
-   fn the_release_key_parses() {
-      assert!(PublicKey::decode(UPDATE_KEY).is_ok());
+   fn the_release_keys_parse() {
+      assert!(keys(UPDATE_KEYS).count() > 0);
+      assert!(keys(UPDATE_KEYS).all(|key| PublicKey::from_base64(key).is_ok()));
    }
 
    #[test]
    fn accepts_the_keys_signature() {
-      assert!(signed_by(KEY, MANIFEST, SIGNATURE));
+      assert!(signed_by_any(KEY, MANIFEST, SIGNATURE));
    }
 
    #[test]
    fn refuses_anything_else() {
-      assert!(!signed_by(KEY, "{\"loader\": \"2\"}\n", SIGNATURE));
-      assert!(!signed_by(KEY, "{\"loader\": \"1\"}", SIGNATURE));
-      assert!(!signed_by(KEY, MANIFEST, ""));
-      assert!(!signed_by(KEY, MANIFEST, "<html>captive portal</html>"));
+      assert!(!signed_by_any(KEY, "{\"loader\": \"2\"}\n", SIGNATURE));
+      assert!(!signed_by_any(KEY, "{\"loader\": \"1\"}", SIGNATURE));
+      assert!(!signed_by_any(KEY, MANIFEST, ""));
+      assert!(!signed_by_any(KEY, MANIFEST, "<html>captive portal</html>"));
       // The trusted comment is signed too.
       let retold = SIGNATURE.replace("trusted comment: fixture", "trusted comment: other");
-      assert!(!signed_by(KEY, MANIFEST, &retold));
+      assert!(!signed_by_any(KEY, MANIFEST, &retold));
       // Another valid key.
       let other =
          "untrusted comment: other\nRWTVQMJqjhuQxERMIgS2NR1v6RYQJhCRdkfuAEaB9d709clNmrWBS99q\n";
       assert!(PublicKey::decode(other).is_ok());
-      assert!(!signed_by(other, MANIFEST, SIGNATURE));
+      assert!(!signed_by_any(other, MANIFEST, SIGNATURE));
+      // Either key of a file holding two, as during a rotation.
+      assert!(signed_by_any(&format!("{other}{KEY}"), MANIFEST, SIGNATURE));
+      assert!(signed_by_any(&format!("{KEY}{other}"), MANIFEST, SIGNATURE));
+      assert!(!signed_by_any("", MANIFEST, SIGNATURE));
    }
 
    #[test]

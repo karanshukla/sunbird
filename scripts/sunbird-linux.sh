@@ -14,10 +14,11 @@
 # SUNBIRD_SITE points it at a local server for testing.
 set -eu
 
-# Sunbird's minisign public key, the second line of crates/inject/update-key.pub
-# (the site workflow checks they match). The launcher installs only what a
-# version.json this key signed lists by SHA-256.
-update_key=
+# Sunbird's minisign public keys, space-separated: the base64 key lines of
+# crates/inject/update-key.pub, in its order (the site workflow checks they
+# match), in single quotes. Two during a key rotation (crates/inject/src/verify.rs). The launcher
+# installs only what a version.json one of them signed lists by SHA-256.
+update_keys=''
 
 site=${SUNBIRD_SITE:-https://assets.sunbird.tools}
 data=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -60,11 +61,14 @@ case $site in
 esac
 
 # The launcher checks version.json.minisig with OpenSSL 3, which has Ed25519
-# for any input (-rawin) and BLAKE2b.
-if [ "$proto" = =https ] && ! { openssl dgst -blake2b512 </dev/null >/dev/null 2>&1 &&
+# for any input (-rawin) and BLAKE2b. A first install stops here. A refresh
+# from an older launcher carries on: that launcher ignores this script's
+# failure and keeps updating on CRC-32s alone, while the new one refuses
+# unsigned updates and asks for OpenSSL on each start.
+openssl_msg="Sunbird checks its downloads with OpenSSL 3 (the openssl command), which isn't installed here. Install it from your distribution's packages"
+if [ "$proto" = =https ] && [ -z "$launcher_only" ] && ! { openssl dgst -blake2b512 </dev/null >/dev/null 2>&1 &&
    openssl pkeyutl -help 2>&1 | grep -q -- -rawin; }; then
-   echo "Sunbird checks its downloads with OpenSSL 3 (the openssl command), which isn't installed here." >&2
-   echo "Install it from your distribution's packages, then run this again." >&2
+   echo "$openssl_msg, then run this again." >&2
    exit 1
 fi
 
@@ -152,30 +156,42 @@ home=$(q "$home")
 site=$(q "$site")
 discord=$(q "$discord")
 loader=$(q "$loader")
-update_key=$(q "$update_key")
+update_keys=$(q "$update_keys")
+openssl_msg=$(q "$openssl_msg")
 fetch() { curl -fsSL --proto $proto --proto-redir =https "\$@" 2>/dev/null; }
 EOF
 cat >>"$home/sunbird.new" <<'EOF'
 sha256() { sha256sum <"$1" | cut -d' ' -f1; }
-# Whether minisign signature $2 is update_key's of file $1. minisign signs
+notify() {
+   command -v notify-send >/dev/null 2>&1 && notify-send -a Sunbird Sunbird "$1"
+   echo "$1" >&2
+}
+# Whether minisign signature $2 is one of update_keys' of file $1.
+minisigned() {
+   for k in $update_keys; do
+      minisigned_by "$k" "$1" "$2" && return 0
+   done
+   return 1
+}
+# Whether minisign signature $3 is key $1's of file $2. minisign signs
 # the file's BLAKE2b-512 with Ed25519 ("ED"), then that signature plus the
 # trusted comment. Each base64 line is a 2-byte algorithm and an 8-byte key
 # id, then the 32-byte key or 64-byte signature; OpenSSL takes the key as an
 # Ed25519 SubjectPublicKeyInfo, a fixed 12-byte prefix and then the key.
-minisigned() {
+minisigned_by() {
    v=$(mktemp -d) || return 1
-   printf '%s\n' "$update_key" | base64 -d >"$v/key" 2>/dev/null &&
-      sed -n 2p "$2" | base64 -d >"$v/sig" 2>/dev/null &&
-      sed -n 4p "$2" | base64 -d >"$v/global" 2>/dev/null &&
+   printf '%s\n' "$1" | base64 -d >"$v/key" 2>/dev/null &&
+      sed -n 2p "$3" | base64 -d >"$v/sig" 2>/dev/null &&
+      sed -n 4p "$3" | base64 -d >"$v/global" 2>/dev/null &&
       [ "$(head -c 2 "$v/key")" = Ed ] && [ "$(wc -c <"$v/key")" -eq 42 ] &&
       [ "$(head -c 2 "$v/sig")" = ED ] && [ "$(wc -c <"$v/sig")" -eq 74 ] &&
       [ "$(od -An -tx1 -j2 -N8 "$v/key")" = "$(od -An -tx1 -j2 -N8 "$v/sig")" ] &&
       { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; tail -c 32 "$v/key"; } >"$v/der" &&
       tail -c 64 "$v/sig" >"$v/s" &&
-      openssl dgst -blake2b512 -binary "$1" >"$v/hash" &&
+      openssl dgst -blake2b512 -binary "$2" >"$v/hash" &&
       openssl pkeyutl -verify -pubin -keyform DER -inkey "$v/der" -rawin -in "$v/hash" \
          -sigfile "$v/s" >/dev/null 2>&1 &&
-      comment=$(sed -n 3p "$2") && [ "${comment#trusted comment: }" != "$comment" ] &&
+      comment=$(sed -n 3p "$3") && [ "${comment#trusted comment: }" != "$comment" ] &&
       { cat "$v/s"; printf %s "${comment#trusted comment: }"; } >"$v/comment" &&
       openssl pkeyutl -verify -pubin -keyform DER -inkey "$v/der" -rawin -in "$v/comment" \
          -sigfile "$v/global" >/dev/null 2>&1
@@ -192,7 +208,12 @@ manifest= version=
 if [ "\${1:-}" = --update ] || [ ! -f "\$home/libphoenix.so" ] ||
    ! grep -qx 'auto_update=false' "\$conf" 2>/dev/null; then
    # An https site's version.json counts only with the release key's
-   # signature; a localhost test server signs nothing.
+   # signature; a localhost test server signs nothing. Without OpenSSL 3 none
+   # can be checked, so nothing updates until it's installed.
+   if [ "\${site#https://}" != "\$site" ] && ! { openssl dgst -blake2b512 </dev/null >/dev/null 2>&1 &&
+      openssl pkeyutl -help 2>&1 | grep -q -- -rawin; }; then
+      notify "\$openssl_msg, then open Sunbird again to update."
+   fi
    tmp=\$(mktemp "\$home/version.XXXXXX")
    if fetch --max-time 5 -o "\$tmp" "\$site/version.json" &&
       { [ "\${site#https://}" = "\$site" ] ||
@@ -236,9 +257,7 @@ fi
 [ "\${1:-}" = --update ] && exit 0
 # Without the loader Discord would only show its access gate.
 if [ ! -f "\$home/libphoenix.so" ]; then
-   msg="Sunbird hasn't been downloaded yet. Check your connection and open Sunbird again."
-   command -v notify-send >/dev/null 2>&1 && notify-send -a Sunbird Sunbird "\$msg"
-   echo "\$msg" >&2
+   notify "Sunbird hasn't been downloaded yet. Check your connection and open Sunbird again."
    exit 1
 fi
 while [ "\${1:-}" = --no-runtime ] || [ "\${1:-}" = --gate-only ]; do
