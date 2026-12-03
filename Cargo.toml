@@ -31,7 +31,8 @@ version = "0.6.7"
 android_logger          = { default-features = false, version = "0.15" }
 base64                  = "0.22"
 crc32fast               = "1"
-flub                    = "0.1"
+ed25519-dalek           = { default-features = false, features = [ "std" ], version = "2" }
+flub                   = "0.1"
 futures                 = { default-features = false, features = [ "async-await", "executor", "std" ], version = "0.3" }
 iced-x86                = { default-features = false, features = [
   "decoder",
@@ -62,6 +63,7 @@ rquickjs                = { features = [ "parallel" ], version = "0.14" }
 rusqlite                = { default-features = false, features = [ "bundled" ], version = "0.43" }
 serde                   = { features = [ "derive" ], version = "1" }
 serde_json              = { features = [ "raw_value" ], version = "1" }
+sha2                    = "0.10"
 syn                     = { default-features = false, features = [ "derive", "parsing", "printing", "proc-macro" ], version = "2" }
 sunhook-sys             = { git = "https://github.com/sunbird-tools/sunhook" }
 wasmtime                = { default-features = false, features = [
