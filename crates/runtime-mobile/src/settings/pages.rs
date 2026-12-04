@@ -56,6 +56,14 @@ pub fn main_sections(plugins: &[PluginInfo]) -> Vec<Tree> {
          .iter()
          .enumerate()
          .map(|(index, plugin)| {
+            if !plugin.state.supported() {
+               return button_row(
+                  &format!("{} (Unsupported)", plugin.name),
+                  ICON_PLUGIN,
+                  Some(Press::OpenPlugin(index)),
+                  true,
+               );
+            }
             let subtitle = plugin
                .state
                .error()
@@ -293,9 +301,11 @@ fn listed_rows(plugins: &[PluginInfo]) -> Vec<Tree> {
       .iter()
       .enumerate()
       .map(|(index, plugin)| {
-         let on = plugins
-            .iter()
-            .any(|other| other.name == plugin.name && (other.installed || other.state.is_on()));
+         let present = plugins.iter().find(|other| other.name == plugin.name);
+         if !plugin.platform.supported() || present.is_some_and(|other| !other.state.supported()) {
+            return value_row(&plugin.name, "Unsupported");
+         }
+         let on = present.is_some_and(|other| other.installed || other.state.is_on());
          let subtitle = plugin.warning.as_ref().map_or_else(
             || plugin.description.clone(),
             |warning| format!("{} \u{26A0} {warning}", plugin.description),

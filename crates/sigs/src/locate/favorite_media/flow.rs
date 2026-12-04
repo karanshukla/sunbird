@@ -135,7 +135,7 @@ impl Abi {
 /// A value the tracker can name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Val {
-   /// Argument `n` as it arrived ([`Abi::arg`]).
+   /// Argument `n` as it arrived.
    Arg(usize),
    /// What `[arg + offset]` held, for argument `arg`.
    Field(usize, i64),
@@ -162,7 +162,7 @@ pub struct Call {
 }
 
 impl Call {
-   /// Integer argument `n` ([`Abi::arg`]).
+   /// Integer argument `n`.
    pub fn int(&self, n: usize) -> Option<Val> {
       self.ints.get(n).copied().flatten()
    }
@@ -449,6 +449,14 @@ impl Body {
                   && insn.op0_register() == insn.op1_register() =>
             {
                Some(Val::Imm(0))
+            },
+            // Moving a value into a zeroed register under a condition makes
+            // the `Option` of it a getter would return (build 2498 inlines
+            // the accessory context's).
+            Mnemonic::Cmove | Mnemonic::Cmovne
+               if state.regs.get(&insn.op0_register().full_register()) == Some(&Val::Imm(0)) =>
+            {
+               read(&state, 1)
             },
             Mnemonic::Push => read(&state, 0),
             Mnemonic::Pop => depth.and_then(|d| state.slots.get(&-d).copied()),

@@ -180,6 +180,8 @@ pub enum ModalSection {
       title: Option<String>,
       text:  String,
    },
+   /// Buttons in a page's footer, left of its Close.
+   Footer(Vec<ModalButton>),
    Code {
       title:     Option<String>,
       text:      String,
@@ -216,6 +218,7 @@ pub enum ModalSection {
    /// `options` (label, whether chosen, what picking it does), drawn under it
    /// while `open`, with checkmarks on chosen options when `checks`.
    Select {
+      id:          String,
       label:       String,
       description: Option<String>,
       chosen:      String,
@@ -530,7 +533,8 @@ type DismissBuildFn = unsafe extern "C" fn(*mut u8, *const u8, usize, u8, *const
 /// `register(config, window, cx)`, which takes the config.
 type DismissRegisterFn = unsafe extern "C" fn(*mut u8, *mut c_void, *mut c_void);
 
-/// What [`register_dismiss`] calls, from [`dismiss_stack::dismiss_stack`].
+/// What [`register_dismiss`] calls, from
+/// [`phoenix_sigs::locate::dismiss_stack::dismiss_stack`].
 struct DismissStack {
    build:    DismissBuildFn,
    register: DismissRegisterFn,
@@ -581,7 +585,7 @@ static ORIG_SETTINGS_LAYER: OnceLock<SettingsLayerFn> = OnceLock::new();
 /// last frame otherwise), so deciding this per frame made the modal flash
 /// between the two.
 static IN_SETTINGS: AtomicBool = AtomicBool::new(false);
-/// When Settings last rendered, in ms since [`epoch_ms`]'s start.
+/// When Settings last rendered, in ms since [`gpui::now_ms`]'s start.
 static SETTINGS_AT: AtomicU64 = AtomicU64::new(0);
 /// Settings this recently rendered may still be open: the press that opens a
 /// modal from it re-renders it first.
@@ -1122,6 +1126,8 @@ enum ModalAction {
    Close,
    PageButton(Arc<dyn Fn() + Send + Sync>),
    Switch(Arc<dyn Fn(bool) + Send + Sync>),
+   /// A native `Select`'s options, picked by index.
+   Select(Vec<OnPress>),
    SaveCode(String),
    CopyCode,
    TogglePreview,
@@ -1150,6 +1156,7 @@ fn lookup_modal_action(id: u64) -> Option<ModalAction> {
 
 static MODAL_CLOSE_VTBL: RcFnVtbl = RcFnVtbl::for_u64(modal_close_callback as *const c_void);
 static MODAL_SWITCH_VTBL: RcFnVtbl = RcFnVtbl::for_u64(modal_switch_callback as *const c_void);
+static MODAL_SELECT_VTBL: RcFnVtbl = RcFnVtbl::for_u64(modal_select_callback as *const c_void);
 static MODAL_BTN_VTBL: RcFnVtbl = RcFnVtbl::for_u64(modal_button_callback as *const c_void);
 
 // `Box<dyn Fn(&MouseDownEvent, DispatchPhase, &Hitbox, &mut Window, &mut App)>`
@@ -1444,6 +1451,30 @@ unsafe fn modal_switch_callback(
    });
 }
 
+/// A native `Select`'s `on_change(&self, &value, window, app)`, its value
+/// the picked option's index.
+unsafe fn modal_select_callback(
+   self_ptr: *const u64,
+   value: *const gpui::SharedString,
+   _window: *mut c_void,
+   _app: *mut c_void,
+) {
+   if self_ptr.is_null() || value.is_null() {
+      return;
+   }
+   let _ = std::panic::catch_unwind(|| {
+      // SAFETY: `self_ptr` points to `RcInner.action_id`, and `value` is the
+      // `SharedString` Discord lends for this call.
+      let (id, value) = unsafe { (*self_ptr, gpui::shared_str(value)) };
+      let Some(ModalAction::Select(options)) = lookup_modal_action(id) else {
+         return;
+      };
+      if let Some(pick) = value.and_then(|at| options.get(at.parse::<usize>().ok()?).cloned()) {
+         page_work(move || pick());
+      }
+   });
+}
+
 /// Mana `Button::on_click` invokes `Fn::call(&self, event, window, app)` — 4
 /// arguments, giving us a live `*mut App` for reading native `FieldState`s.
 unsafe extern "C" fn modal_button_callback(
@@ -1467,7 +1498,7 @@ unsafe extern "C" fn modal_button_callback(
       match action {
          ModalAction::Close => close_active(),
          ModalAction::PageButton(cb) => page_work(move || cb()),
-         ModalAction::Switch(_) => {},
+         ModalAction::Switch(_) | ModalAction::Select(_) => {},
          ModalAction::CopyCode => {
             if let Some(code) = read_field(app, FieldSlot::Code) {
                match phoenix_ui_desktop::copy(&code) {
@@ -3048,6 +3079,7 @@ fn build_page_body(
             block = gpui::push_div(block, row);
             body = gpui::push_div(body, block);
          },
+         ModalSection::Footer(_) => {},
          ModalSection::Text { title, text } => {
             let mut block = titled_block(6.0, None, title.as_deref())?;
             for line in text.lines() {
@@ -3095,6 +3127,7 @@ fn build_page_body(
             }
          },
          ModalSection::Select {
+            id,
             label,
             description,
             chosen,
@@ -3104,6 +3137,20 @@ fn build_page_body(
             options,
          } => {
             let mut block = titled_block(6.0, Some(label), description.as_deref())?;
+            // Discord's own single select, where this build has one.
+            if !checks && gpui::supports_push_any() {
+               let labels: Vec<&str> = options.iter().map(|(label, ..)| label.as_str()).collect();
+               let picked = options.iter().position(|(_, chosen, _)| *chosen);
+               let presses = options.iter().map(|(.., press)| Arc::clone(press)).collect();
+               let action = register_modal_action(ModalAction::Select(presses));
+               if let Some(mut select) =
+                  gpui::native_select(id, &labels, picked, &raw const MODAL_SELECT_VTBL, action)
+                  && gpui::push_any(&mut block, &mut select)
+               {
+                  body = gpui::push_div(body, block);
+                  continue;
+               }
+            }
             let labels: Vec<(&str, bool)> = options
                .iter()
                .map(|(label, chosen, _)| (label.as_str(), *chosen))
@@ -3587,13 +3634,35 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
    ) = match modal_snapshot {
       Snapshot::Page(spec) => {
          let body = build_page_body(msym, &spec, instance_id, window, app);
-         let close = footer_button(
+         let buttons = spec.sections.iter().filter_map(|section| {
+            match section {
+               ModalSection::Footer(buttons) => Some(buttons),
+               _ => None,
+            }
+         });
+         let mut footer = Vec::new();
+         for (index, button) in buttons.flatten().enumerate() {
+            let variant = if button.danger {
+               BtnVariant::Critical
+            } else if button.primary {
+               BtnVariant::Primary
+            } else {
+               BtnVariant::Secondary
+            };
+            footer.extend(footer_button(
+               &format!("sunbird-page-footer-{index}"),
+               &button.label,
+               variant,
+               ModalAction::PageButton(Arc::clone(&button.on_press)),
+            ));
+         }
+         footer.extend(footer_button(
             "sunbird-modal-close",
             "Close",
             BtnVariant::Secondary,
             ModalAction::Close,
-         );
-         (spec.title, None, 3, body, Vec::from_iter(close))
+         ));
+         (spec.title, None, 3, body, footer)
       },
       Snapshot::Choice(spec) => {
          // A dialog's options are its footer buttons, the first one rightmost

@@ -48,7 +48,16 @@ pub fn check() {
    };
    let (title, advice) = match compare(&installed, &supported) {
       Some(Ordering::Equal) => return,
-      Some(Ordering::Less) => ("Discord is older than Sunbird supports", "Update Discord."),
+      Some(Ordering::Less) => {
+         (
+            "Discord is older than Sunbird supports",
+            if cfg!(windows) {
+               "Update it from Sunbird's Updater tab in User Settings."
+            } else {
+               "Update Discord."
+            },
+         )
+      },
       Some(Ordering::Greater) => {
          (
             "Discord is newer than Sunbird supports",

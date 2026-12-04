@@ -55,8 +55,8 @@ fi
 # What the site serves is loaded into Discord, so only https, or plain http to
 # this machine for testing.
 case $site in
-   https://*) proto==https ;;
-   http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) proto==http ;;
+   https://*) proto='=https' ;;
+   http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) proto='=http' ;;
    *)
       echo "SUNBIRD_SITE must be https:// or a localhost server, not $site" >&2
       exit 1
@@ -84,7 +84,8 @@ if [ -n "$discord" ] && ! is_phoenix "$discord"; then
    exit 1
 fi
 if [ -z "$discord" ]; then
-   for candidate in "/Applications/Discord Phoenix.app" "$HOME/Applications/Discord Phoenix.app"; do
+   for candidate in "/Applications/Discord Phoenix.app" "$HOME/Applications/Discord Phoenix.app" \
+      "/Applications/Discord Development.app" "$HOME/Applications/Discord Development.app"; do
       if is_phoenix "$candidate"; then
          discord=$candidate
          break
@@ -137,10 +138,12 @@ site=$(q "$site")
 discord=$(q "$discord")
 app=$(q "$app")
 copy="\$home/Sunbird.app"
+# Package 2.0.2 renamed the executable to "Discord Development".
+exe=\$(/usr/bin/plutil -extract CFBundleExecutable raw "\$discord/Contents/Info.plist" 2>/dev/null || echo Discord)
 # Intel Macs, and Apple silicon running Discord's Intel build under Rosetta,
 # load the x86_64 loader.
 arch=arm64
-case \$(/usr/bin/file -b "\$discord/Contents/MacOS/Discord" 2>/dev/null) in
+case \$(/usr/bin/file -b "\$discord/Contents/MacOS/\$exe" 2>/dev/null) in
    *arm64*) ;;
    *x86_64*) arch=x86_64 ;;
 esac
@@ -219,7 +222,7 @@ needs_rebuild() {
    [ "\$stamp" != "\$(cat "\$home/stamp" 2>/dev/null)" ] ||
       ! /usr/bin/codesign -dv "\$copy" 2>&1 | grep -q 'Signature=adhoc'
 }
-stamp="\$(/usr/bin/stat -f '%m %z' "\$discord/Contents/MacOS/Discord") brand \$brand"
+stamp="\$(/usr/bin/stat -f '%m %z' "\$discord/Contents/MacOS/\$exe") brand \$brand"
 if needs_rebuild; then
    lock="\$home/rebuild.lock"
    locked=
@@ -292,7 +295,7 @@ fi
 # has Sunbird is brought forward by open.
 pids= sunbird=
 for pid in \$(/bin/ps -axo pid=,comm= | /usr/bin/awk \
-   -v phoenix="\$discord/Contents/MacOS/Discord" -v copy="\$copy/Contents/MacOS/Discord" \
+   -v phoenix="\$discord/Contents/MacOS/\$exe" -v copy="\$copy/Contents/MacOS/\$exe" \
    '{ pid = \$1; sub(/^ *[0-9]+ /, ""); if (\$0 == phoenix || \$0 == copy) print pid }'); do
    pids="\$pids \$pid"
    /usr/sbin/lsof -p "\$pid" 2>/dev/null | grep -q libphoenix && sunbird=1

@@ -39,6 +39,7 @@ use crate::{
 /// lingers as a zombie.
 fn spawn_reaped(command: &mut Command) -> Result<(), Error> {
    let mut child = command
+      .env_remove("DYLD_INSERT_LIBRARIES")
       .stdin(Stdio::null())
       .stdout(Stdio::null())
       .stderr(Stdio::null())
@@ -59,6 +60,7 @@ fn spawn_reaped(command: &mut Command) -> Result<(), Error> {
 /// Returns what it printed, `None` when it failed or was cancelled.
 fn osascript(line: &str, title: &str, body: &str) -> Option<String> {
    let output = Command::new("/usr/bin/osascript")
+      .env_remove("DYLD_INSERT_LIBRARIES")
       .args([
          "-e",
          "on run argv",
@@ -166,6 +168,7 @@ impl DesktopHost for Host {
       }
       let fail = |message: String| Error::Platform { message };
       let mut child = Command::new("/usr/bin/pbcopy")
+         .env_remove("DYLD_INSERT_LIBRARIES")
          .stdin(Stdio::piped())
          .stdout(Stdio::null())
          .stderr(Stdio::null())
@@ -187,6 +190,11 @@ impl DesktopHost for Host {
    }
 
    fn pick_js_path() -> Option<PathBuf> {
+      // SAFETY: only reads the calling thread's identity.
+      if unsafe { pthread_main_np() } != 0 {
+         // SAFETY: on the main thread inside its run loop's autorelease pool.
+         return unsafe { pick_js_open_panel() };
+      }
       let (tx, rx) = mpsc::channel();
       on_main(move || {
          // SAFETY: on the main thread inside its autorelease pool.
@@ -558,9 +566,9 @@ fn start_status_item() {
                   ns_string(action.label()),
                   sel(c"sunbirdTray:"),
                   // An uppercase key adds Shift to the default Command, so
-                  // the menu shows the monitor's Shift-Command-I.
+                  // the menu shows the monitor's Shift-Command-C.
                   ns_string(if matches!(action, TrayAction::OpenDevtools) {
-                     "I"
+                     "C"
                   } else {
                      ""
                   }),

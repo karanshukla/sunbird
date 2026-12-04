@@ -58,13 +58,20 @@ pub struct StaffField {
 )))]
 pub const LIBRARIES: &[&str] = &["liblibdiscord_wasm_host.so", "libstand_in.so"];
 #[cfg(target_os = "linux")]
-pub const LIBRARIES: &[&str] = &["discord-phoenix", "libstand_in.so"];
+pub const LIBRARIES: &[&str] = &["discord-phoenix", "DiscordDevelopment", "libstand_in.so"];
 #[cfg(target_os = "ios")]
 pub const LIBRARIES: &[&str] = &["PhoenixFatClient"];
 #[cfg(target_os = "macos")]
-pub const LIBRARIES: &[&str] = &["Discord", "libstand_in.dylib"];
+pub const LIBRARIES: &[&str] = &["Discord", "Discord Development", "libstand_in.dylib"];
 #[cfg(target_os = "windows")]
-pub const LIBRARIES: &[&str] = &["Discord.exe", "stand_in.dll"];
+pub const LIBRARIES: &[&str] = &["Discord.exe", "DiscordDevelopment.exe", "stand_in.dll"];
+
+/// Desktop Phoenix's executable names. Package 2.0.2 renamed build 2498's
+/// to the "Discord Development" ones.
+#[cfg(target_os = "linux")]
+pub const CLIENTS: &[&str] = &["discord-phoenix", "DiscordDevelopment"];
+#[cfg(target_os = "macos")]
+pub const CLIENTS: &[&str] = &["Discord", "Discord Development"];
 
 /// What macOS Phoenix sets when it re-execs itself to apply its malloc
 /// settings.

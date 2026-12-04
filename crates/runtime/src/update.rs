@@ -39,6 +39,9 @@ use crate::{
 pub const VERSION: &str = env!("PHOENIX_VERSION");
 pub const SITE: &str = "https://sunbird.tools/";
 pub const ASSETS: &str = "https://assets.sunbird.tools/";
+/// The released Windows launchers. Google Safe Browsing flagged the whole site
+/// for serving them unsigned, so GitHub serves them until they are signed.
+pub const RELEASES: &str = "https://github.com/sunbird-tools/sunbird/releases/latest/download/";
 /// The worker serves `web/discord.json` from main between site releases.
 pub const DISCORD_BUILDS: &str = "https://update.sunbird.tools/discord.json";
 
@@ -80,6 +83,8 @@ pub struct Listed {
    pub description: String,
    #[serde(default)]
    pub warning:     Option<String>,
+   #[serde(default, skip_serializing_if = "crate::PluginPlatform::unrestricted")]
+   pub platform:    crate::PluginPlatform,
    #[serde(default)]
    pub format:      Format,
 }
@@ -349,6 +354,14 @@ pub fn launcher_crcs() -> BTreeMap<String, u32> {
 /// version marker (the desktop launchers).
 pub fn download_verified(asset: &str, magic: &[u8], expected_crc: u32) -> Result<Vec<u8>, String> {
    let bytes = fetch_asset(asset)?;
+   verify_asset(asset, magic, expected_crc, &bytes)?;
+   Ok(bytes)
+}
+
+/// [`download_verified`] from the latest GitHub release instead of the site.
+pub fn download_released(asset: &str, magic: &[u8], expected_crc: u32) -> Result<Vec<u8>, String> {
+   let bytes = crate::fetch::get(&format!("{RELEASES}{asset}"))
+      .map_err(|err| format!("download {asset}: {err}"))?;
    verify_asset(asset, magic, expected_crc, &bytes)?;
    Ok(bytes)
 }
@@ -729,7 +742,7 @@ fn download_component(name: &str, expected_crc: Option<u32>) -> Result<Vec<u8>, 
 const STAGED: &str = "plugins.next";
 const STAGED_FOR: &str = "loader";
 
-/// Downloads `update`'s plugins into [`STAGED`] for loader `version`, and
+/// Downloads `update`'s plugins into `STAGED` for loader `version`, and
 /// returns the ones that failed. A failed one stays as it is, and the next
 /// check offers it again.
 #[must_use]

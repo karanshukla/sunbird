@@ -24,7 +24,7 @@ pub struct Tooltip {
    pub guild:  isize,
 }
 
-/// The tooltip's render, the one function loading [`JOIN_PENDING`], and the
+/// The tooltip's render, the one function loading `JOIN_PENDING`, and the
 /// server id, the one field of `self` it passes to a call.
 pub fn tooltip(ix: &Index<'_>) -> Found<Tooltip> {
    let render = ix.func(loader(ix, JOIN_PENDING)?)?;

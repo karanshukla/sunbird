@@ -10,6 +10,7 @@ use std::sync::{
    },
 };
 
+#[cfg(target_os = "linux")] use crate::wheel;
 use crate::{
    avatar_viewer,
    call_buttons,
@@ -47,6 +48,7 @@ pub enum Hold {
    HiddenGift,
    HiddenCalls,
    Spotify(Tweak),
+   WheelLineHeight,
 }
 
 struct Held {
@@ -64,6 +66,10 @@ pub fn take(owner: &str, hold: Hold) -> Option<u64> {
       Hold::CollapsedChannels => sidebar::collapse(true),
       Hold::ExpandRoles => roles::acquire(),
       Hold::StayAfterForward => forward::acquire(),
+      #[cfg(target_os = "linux")]
+      Hold::WheelLineHeight => wheel::acquire(),
+      #[cfg(not(target_os = "linux"))]
+      Hold::WheelLineHeight => false,
       Hold::QuickReactions(_) => reactions::ready(),
       Hold::HiddenGift => composer::hide_gift(true),
       Hold::Spotify(tweak) => spotify::acquire(tweak),
@@ -120,6 +126,10 @@ fn drop_where(gone: impl Fn(&Held) -> bool) {
          },
          Hold::StayAfterForward => forward::release(),
          Hold::ExpandRoles => roles::release(),
+         #[cfg(target_os = "linux")]
+         Hold::WheelLineHeight => wheel::release(),
+         #[cfg(not(target_os = "linux"))]
+         Hold::WheelLineHeight => {},
          Hold::HiddenGift => {
             composer::hide_gift(false);
          },

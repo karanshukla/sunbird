@@ -35,7 +35,8 @@ if [ "${1:-}" = --uninstall ]; then
    exit 0
 fi
 
-no_runtime= launcher_only=
+no_runtime=''
+launcher_only=''
 while :; do
    case ${1:-} in
       --no-runtime | --gate-only) no_runtime=1 ;;
@@ -52,8 +53,8 @@ fi
 # What the site serves is loaded into Discord, so only https, or plain http to
 # this machine for testing.
 case $site in
-   https://*) proto==https ;;
-   http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) proto==http ;;
+   https://*) proto='=https' ;;
+   http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) proto='=http' ;;
    *)
       echo "SUNBIRD_SITE must be https:// or a localhost server, not $site" >&2
       exit 1
@@ -89,7 +90,8 @@ if [ -n "$discord" ] && [ ! -f "$discord" ]; then
    exit 1
 fi
 if [ -z "$discord" ]; then
-   discord=$(command -v discord-phoenix 2>/dev/null || true)
+   # Package 2.0.2 renamed the executable.
+   discord=$({ command -v discord-phoenix || command -v DiscordDevelopment || true; } 2>/dev/null)
 fi
 if [ -z "$discord" ]; then
    # The newest AppImage wins when an older download is still around.
@@ -100,8 +102,9 @@ if [ -z "$discord" ]; then
 fi
 if [ -z "$discord" ]; then
    cat >&2 <<EOF
-Couldn't find Discord Phoenix. Looked for discord-phoenix on PATH and for a
-Discord AppImage in $PWD, ~/Applications, ~/AppImages, ~/Downloads and ~/Desktop.
+Couldn't find Discord Phoenix. Looked for discord-phoenix and DiscordDevelopment
+on PATH and for a Discord AppImage in $PWD, ~/Applications, ~/AppImages,
+~/Downloads and ~/Desktop.
 
 Download Discord Phoenix's AppImage, then run this again with its path:
   $script /path/to/discord-desktop.AppImage

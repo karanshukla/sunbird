@@ -104,6 +104,9 @@ names! {
       SpotifyKeepActivityWhenIdle = "spotify-keep-activity-when-idle",
       /// Go Live offers its Nitro and boost tiers (1080p, 1440p, Source, 60 FPS).
       UnlockStreamQuality = "unlock-stream-quality",
+      /// Wheel scrolling in the message and DM lists goes as far per line as in Settings,
+      /// following Discord's zoom. Linux only.
+      WheelLineHeight = "wheel-line-height",
    }
 }
 

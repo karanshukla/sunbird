@@ -18,6 +18,7 @@ mod config;
 mod context_menu;
 mod counts;
 mod discord;
+#[cfg(windows)] mod discord_update;
 mod discord_version;
 mod edge_scroll;
 mod double_click;
@@ -65,6 +66,7 @@ mod stream;
 mod toolbar;
 mod user_panel;
 mod views;
+#[cfg(target_os = "linux")] mod wheel;
 
 use std::{
    collections::HashMap,
@@ -394,6 +396,8 @@ pub fn prepare(home: &Path) -> Result<(), Error> {
    feature("emoji", || emoji::install(&image, &ix));
    feature("sticker", || sticker::install(&image, &ix));
    feature("stream", || stream::install(&image, &ix));
+   #[cfg(target_os = "linux")]
+   feature("wheel", || wheel::install(&image, &ix));
    feature("call_buttons", || call_buttons::install(&image, &ix));
    feature("call_idle_dm", || call_idle::install_dm(&image, &ix));
    feature("call_idle_afk", || call_idle::install_guild_afk(&image, &ix));
@@ -889,11 +893,12 @@ impl Platform for Desktop {
          Tweak::SpotifyKeepPlayingInVoice => Hold::Spotify(spotify::Tweak::NoAutoPause),
          Tweak::SpotifyKeepActivityWhenIdle => Hold::Spotify(spotify::Tweak::IdleActivity),
          Tweak::UnlockStreamQuality => Hold::StreamQuality,
+         Tweak::WheelLineHeight if cfg!(target_os = "linux") => Hold::WheelLineHeight,
          Tweak::QuickReactions(count) if (1..=reactions::MOST).contains(&count) => {
             Hold::QuickReactions(count)
          },
          Tweak::QuickReactions(_) => return Err(UiRefusal::Failed),
-         Tweak::NoHaptics => return Err(UiRefusal::NotOnThisPlatform),
+         Tweak::NoHaptics | Tweak::WheelLineHeight => return Err(UiRefusal::NotOnThisPlatform),
       };
       holds::take(plugin, hold)
          .map(Holding::Tweak)

@@ -852,7 +852,7 @@ pub struct SceneDraw {
 /// `Scene::quads` across Windows, Linux, and macOS.
 pub fn scene_draw(ix: &Index<'_>) -> Found<SceneDraw> {
    match ix.isa {
-      Isa::Aarch64 if ix.image.format == Format::MachO => scene_draw_metal(ix),
+      Isa::Aarch64 | Isa::X86_64 { .. } if ix.image.format == Format::MachO => scene_draw_metal(ix),
       Isa::X86_64 { .. } | Isa::Aarch64 => scene_draw_formatted(ix),
       Isa::Thumb2 => Err("scene draw locator requires x86-64 or arm64".to_owned()),
    }
@@ -1135,8 +1135,8 @@ fn shadow_layout_confirmed(ix: &Index<'_>) -> bool {
 }
 
 /// Whether some copy of a shader struct the binary carries lists `wgsl`
-/// (Linux source), `metal` (macOS source) or `reflected` (Windows DXBC
-/// `(name, offset)` members) field for field.
+/// (Linux source), `metal` (macOS source before 2498) or `reflected` (Windows
+/// DXBC or macOS AIR `(name, offset)` members) field for field.
 fn layout_confirmed(
    ix: &Index<'_>,
    header: &[u8],
@@ -1167,7 +1167,7 @@ fn layout_confirmed(
          .collect::<Vec<_>>();
       fields == wgsl || fields == metal
    });
-   source || reflects_layout(ix, reflected)
+   source || reflects_layout(ix, reflected) || super::metallib::reflects(ix.image, reflected)
 }
 
 /// Finds a struct's `$Element` member list in a DXBC `RDEF` chunk, whose
@@ -1287,8 +1287,12 @@ fn scene_draw_metal(ix: &Index<'_>) -> Found<SceneDraw> {
       let Ok(func) = ix.func(addr) else {
          continue;
       };
-      quad_offsets.extend(find_arm64_quads_offset(ix, func));
-      quad_offsets.extend(quads_end_offset(func));
+      if ix.isa == Isa::Aarch64 {
+         quad_offsets.extend(find_arm64_quads_offset(ix, func));
+         quad_offsets.extend(quads_end_offset(func));
+      } else {
+         quad_offsets.extend(find_x64_quads_offset(ix, &func));
+      }
    }
    quad_offsets.sort_unstable();
    quad_offsets.dedup();
@@ -1342,6 +1346,112 @@ fn quads_end_offset(func: Func<'_>) -> Option<usize> {
          .then(|| usize::try_from(offset).ok()?.checked_sub(8))
          .flatten()
    })
+}
+
+/// `Scene::quads` from x86-64 code slicing the quads, `&quads[start..]`: it
+/// reads the `Vec`'s `len` (`[scene + quads + 0x10]`) nearby for the bounds
+/// check, loads its `ptr` (`[scene + quads + 8]`) and adds an index scaled by
+/// `size_of::<Quad>()`, 160, as `lea s, [i + i * 4]` and `shl s, 5` in either
+/// order or one `imul`.
+fn find_x64_quads_offset(ix: &Index<'_>, func: &Func<'_>) -> Option<usize> {
+   use iced_x86::{
+      Decoder,
+      DecoderOptions,
+      Instruction,
+      Mnemonic,
+      OpKind,
+      Register,
+   };
+   const NEAR: usize = 24;
+   const AFTER: usize = 8;
+   let code = ix.image.read(func.start, func.end - func.start)?;
+   let insns = Decoder::with_ip(64, code, func.start as u64, DecoderOptions::NONE)
+      .into_iter()
+      .collect::<Vec<Instruction>>();
+   // `[base + disp]` with no index, as `(base, disp)`.
+   let field = |insn: &Instruction| {
+      (insn.op_count() == 2
+         && insn.op1_kind() == OpKind::Memory
+         && insn.memory_index() == Register::None
+         && insn.memory_base().is_gpr64()
+         && insn.memory_base() != Register::RSP
+         && insn.memory_base() != Register::RBP)
+         .then(|| (insn.memory_base(), insn.memory_displacement64()))
+   };
+   let full = |reg: Register| reg.full_register();
+   // The register holding `x * 160` after `insn`, given the register a
+   // previous step left holding `x * 5` or `x * 32`.
+   let scaled = |insn: &Instruction, partial: Option<Register>| -> (Option<Register>, bool) {
+      match insn.mnemonic() {
+         Mnemonic::Imul if insn.op_count() == 3 && insn.immediate(2) == 160 => {
+            (Some(full(insn.op0_register())), true)
+         },
+         Mnemonic::Lea
+            if insn.memory_index_scale() == 4
+               && insn.memory_base() == insn.memory_index()
+               && insn.memory_displacement64() == 0 =>
+         {
+            let done = partial == Some(full(insn.memory_base()));
+            (Some(full(insn.op0_register())), done)
+         },
+         Mnemonic::Shl if insn.op1_kind() == OpKind::Immediate8 && insn.immediate8() == 5 => {
+            let reg = full(insn.op0_register());
+            (Some(reg), partial == Some(reg))
+         },
+         _ => (partial, false),
+      }
+   };
+   let mut found = Vec::new();
+   for (at, load) in insns.iter().enumerate() {
+      if load.mnemonic() != Mnemonic::Mov || load.op0_kind() != OpKind::Register {
+         continue;
+      }
+      let Some((base, disp)) = field(load) else {
+         continue;
+      };
+      let ptr = full(load.op0_register());
+      let Some(quads) = disp.checked_sub(8).and_then(|at| usize::try_from(at).ok()) else {
+         continue;
+      };
+      let len = disp + 8;
+      let near = &insns[at.saturating_sub(NEAR)..(at + NEAR).min(insns.len())];
+      if !near.iter().any(|insn| field(insn) == Some((base, len))) {
+         continue;
+      }
+      let mut partial = None;
+      let mut stride = None;
+      for insn in insns.iter().skip(at + 1).take(AFTER) {
+         let adds = |reg: Register| {
+            let pair = match insn.mnemonic() {
+               Mnemonic::Lea
+                  if insn.memory_index_scale() == 1 && insn.memory_displacement64() == 0 =>
+               {
+                  [insn.memory_base(), insn.memory_index()]
+               },
+               Mnemonic::Add if insn.op1_kind() == OpKind::Register => {
+                  [full(insn.op0_register()), full(insn.op1_register())]
+               },
+               _ => return false,
+            };
+            pair == [ptr, reg] || pair == [reg, ptr]
+         };
+         if stride.is_some_and(adds) {
+            found.push(quads);
+            break;
+         }
+         let (next, done) = scaled(insn, partial);
+         partial = next;
+         if done {
+            stride = next;
+         }
+      }
+   }
+   found.sort_unstable();
+   found.dedup();
+   let [quads] = found[..] else {
+      return None;
+   };
+   Some(quads)
 }
 
 /// Whether `func` is the DirectX renderer's quad upload on Windows arm64: it

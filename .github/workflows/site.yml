@@ -106,6 +106,8 @@ jobs:
   build:
     needs: [ios, desktop, android]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,6 +178,16 @@ jobs:
           [ -n "$signed" ]
         env:
           SUNBIRD_UPDATE_KEY: ${{ secrets.SUNBIRD_UPDATE_KEY }}
+      # Google Safe Browsing flagged the whole site for serving the unsigned
+      # Windows launchers, so until they are signed they ship as release assets
+      # only. version.json above keeps their CRCs and SHA-256s.
+      - run: |
+          version=$(nix run nixpkgs#fq -- -r .workspace.package.version Cargo.toml)
+          gh release upload "v$version" --clobber --repo "$GITHUB_REPOSITORY" \
+            web/plugins/sunbird-windows-x86_64.exe web/plugins/sunbird-windows-aarch64.exe
+          rm web/plugins/sunbird-windows-*.exe
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: |
           mkdir -p dist
           touch dist/.nojekyll

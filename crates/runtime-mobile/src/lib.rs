@@ -303,7 +303,8 @@ impl Platform for Mobile {
          | Tweak::QuickReactions(_)
          | Tweak::SpotifyKeepPlayingInVoice
          | Tweak::SpotifyKeepActivityWhenIdle
-         | Tweak::UnlockStreamQuality => Err(UiRefusal::NotOnThisPlatform),
+         | Tweak::UnlockStreamQuality
+         | Tweak::WheelLineHeight => Err(UiRefusal::NotOnThisPlatform),
       }
    }
 

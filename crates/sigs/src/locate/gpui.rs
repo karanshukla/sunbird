@@ -204,7 +204,10 @@ fn boxed_init(ix: &Index<'_>, ctor: usize, bytes: usize) -> Found<usize> {
 }
 
 /// The function loading `needle`'s literal, the load's site, and the literal.
-fn anchored<'ix>(ix: &'ix Index<'ix>, needle: &[u8]) -> Found<(Func<'ix>, usize, usize)> {
+pub(crate) fn anchored<'ix>(
+   ix: &'ix Index<'ix>,
+   needle: &[u8],
+) -> Found<(Func<'ix>, usize, usize)> {
    let what = String::from_utf8_lossy(needle);
    let func = ix.literal(needle).one(&what)?;
    let hit = crate::one(&what, &ix.text(needle))?;

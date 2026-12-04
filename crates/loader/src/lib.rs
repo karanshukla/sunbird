@@ -450,16 +450,17 @@ mod linux {
       path::Path,
    };
 
-   /// The Linux client's executable. `AppRun` is a shell script, so the
-   /// preload reaches it and every process it starts.
-   const CLIENT: &str = "discord-phoenix";
-
    /// Whether this process is the client. If so, takes this library out of
    /// `LD_PRELOAD` so the client's children (`discord_media`, the CEF helper,
    /// `xdg-open`) never load it.
    pub fn claim() -> bool {
-      let client = std::fs::read_link("/proc/self/exe")
-         .is_ok_and(|exe| exe.file_name() == Some(OsStr::new(CLIENT)));
+      // `AppRun` is a shell script, so the preload reaches it and every
+      // process it starts.
+      let client = std::fs::read_link("/proc/self/exe").is_ok_and(|exe| {
+         phoenix_sigs::CLIENTS
+            .iter()
+            .any(|name| exe.file_name() == Some(OsStr::new(name)))
+      });
       if client && let Some(path) = super::unix::library_path() {
          unpreload(Path::new(OsStr::from_bytes(path.to_bytes())));
       }
@@ -533,17 +534,17 @@ mod macos {
       path::Path,
    };
 
-   /// macOS Phoenix's executable, `Discord.app/Contents/MacOS/Discord`. The
-   /// Electron client's has the same name, and its registry walk then fails.
-   const CLIENT: &str = "Discord";
-
    /// Whether this process is the client, after its re-exec. If so, takes
    /// this library out of `DYLD_INSERT_LIBRARIES` so the client's children
    /// (the CEF helpers, `osascript`) never load it. dyld kills an arm64e
    /// child that is handed this arm64 library when SIP is off.
    pub fn claim() -> bool {
       let client = env::current_exe().is_ok_and(|exe| {
-         exe.file_name() == Some(OsStr::new(CLIENT))
+         // The Electron client's executable is also `Discord`, and its
+         // registry walk then fails.
+         phoenix_sigs::CLIENTS
+            .iter()
+            .any(|name| exe.file_name() == Some(OsStr::new(name)))
             && exe
                .parent()
                .is_some_and(|dir| dir.ends_with("Contents/MacOS"))
