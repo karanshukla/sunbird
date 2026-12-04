@@ -223,7 +223,7 @@ cat >>"$home/sunbird.new" <<EOF
 # Sunbird's settings write this into the runtime's home; a loader that is
 # already here is kept when they turn updates off. --update always checks.
 conf="\${LIBDISCORD_DATA_DIR:-\${XDG_DATA_HOME:-\$HOME/.local/share}/discord-phoenix}/sunbird/launcher.conf"
-manifest= version=
+manifest= version= no_openssl=
 if [ "\${1:-}" = --update ] || [ ! -f "\$home/libphoenix.so" ] ||
    ! grep -qx 'auto_update=false' "\$conf" 2>/dev/null; then
    # An https site's version.json counts only with the release key's
@@ -232,17 +232,23 @@ if [ "\${1:-}" = --update ] || [ ! -f "\$home/libphoenix.so" ] ||
    if [ "\${site#https://}" != "\$site" ] && ! { openssl dgst -blake2b512 </dev/null >/dev/null 2>&1 &&
       openssl pkeyutl -help 2>&1 | grep -q -- -rawin; }; then
       notify "\$openssl_msg, then open Sunbird again to update."
+      no_openssl=1
    fi
    tmp=\$(mktemp "\$home/version.XXXXXX")
-   if fetch --max-time 5 -o "\$tmp" "\$site/version.json" &&
-      { [ "\${site#https://}" = "\$site" ] ||
+   # Offline stays quiet; a manifest that fails its checks says so, and
+   # Discord starts with the loader already here.
+   if fetch --max-time 5 -o "\$tmp" "\$site/version.json"; then
+      if [ "\${site#https://}" = "\$site" ] ||
          { fetch --max-time 5 -o "\$tmp.minisig" "\$site/version.json.minisig" &&
-            minisigned "\$tmp" "\$tmp.minisig"; }; }; then
-      manifest=\$(cat "\$tmp")
-      version=\$(printf '%s\\n' "\$manifest" | sed -n 's/.*"loader": *"\([^"]*\)".*/\1/p')
-      if older "\$version" "\$(cat "\$home/version" 2>/dev/null)"; then
-         notify "Sunbird didn't update, because the update it was offered is older than the one installed."
-         manifest= version=
+            minisigned "\$tmp" "\$tmp.minisig"; }; then
+         manifest=\$(cat "\$tmp")
+         version=\$(printf '%s\\n' "\$manifest" | sed -n 's/.*"loader": *"\([^"]*\)".*/\1/p')
+         if older "\$version" "\$(cat "\$home/version" 2>/dev/null)"; then
+            notify "Sunbird didn't update, because the update it was offered is older than the one installed."
+            manifest= version=
+         fi
+      elif [ -z "\$no_openssl" ]; then
+         notify "Sunbird didn't update, because the update it was offered isn't signed by Sunbird's release key."
       fi
    fi
    rm -f "\$tmp" "\$tmp.minisig"
