@@ -169,6 +169,22 @@ notify() {
    command -v notify-send >/dev/null 2>&1 && notify-send -a Sunbird Sunbird "$1"
    echo "$1" >&2
 }
+# Whether loader stamp $1 (`"loader"` in version.json, the commit's date and
+# hash such as 2026.12.04.0009-2dfc98a) is older than $2. An older manifest is
+# refused even when signed, so a replayed release can't take this launcher back
+# to an older installer, loader or key set. Stamps that aren't dotted numbers
+# never count as older.
+older() {
+   awk -v a="${1%%-*}" -v b="${2%%-*}" 'BEGIN {
+      if (a !~ /^[0-9]+(\.[0-9]+)*$/ || b !~ /^[0-9]+(\.[0-9]+)*$/) exit 1
+      n = split(a, x, "."); m = split(b, y, "."); k = n > m ? n : m
+      for (i = 1; i <= k; i++) {
+         if (x[i] + 0 < y[i] + 0) exit 0
+         if (x[i] + 0 > y[i] + 0) exit 1
+      }
+      exit 1
+   }'
+}
 # Whether minisign signature $2 is one of update_keys' of file $1.
 minisigned() {
    for k in $update_keys; do
@@ -224,6 +240,10 @@ if [ "\${1:-}" = --update ] || [ ! -f "\$home/libphoenix.so" ] ||
             minisigned "\$tmp" "\$tmp.minisig"; }; }; then
       manifest=\$(cat "\$tmp")
       version=\$(printf '%s\\n' "\$manifest" | sed -n 's/.*"loader": *"\([^"]*\)".*/\1/p')
+      if older "\$version" "\$(cat "\$home/version" 2>/dev/null)"; then
+         notify "Sunbird didn't update, because the update it was offered is older than the one installed."
+         manifest= version=
+      fi
    fi
    rm -f "\$tmp" "\$tmp.minisig"
 fi

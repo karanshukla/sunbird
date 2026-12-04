@@ -5,6 +5,11 @@ on:
       SUNBIRD_UPDATE_KEY:
         required: true
   workflow_dispatch:
+    inputs:
+      key_reset:
+        description: Deploy even though installed launchers can't verify the signer (the old update key is lost)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -176,8 +181,24 @@ jobs:
             minisign -V -P "$k" -m web/version.json && signed=1
           done
           [ -n "$signed" ]
+          # Installed launchers trust only the keys of the live site's installer, so the signer must be one of those
+          # too: a new key ships beside the old one first (crates/inject/src/verify.rs). key_reset skips this when the
+          # old key is lost, leaving installed launchers to a manual reinstall.
+          if [ "$KEY_RESET" != true ]; then
+            curl -fsSL --proto =https -o "$RUNNER_TEMP/live.sh" https://assets.sunbird.tools/plugins/sunbird-linux.sh
+            live=$(sed -n "s/^update_keys='\\(.*\\)'\$/\\1/p" "$RUNNER_TEMP/live.sh")
+            trusted=
+            for k in $live; do
+              minisign -V -P "$k" -m web/version.json >/dev/null && trusted=1
+            done
+            if [ -n "$live" ] && [ -z "$trusted" ]; then
+              echo "::error::Installed launchers trust only $live, which didn't sign this release. Ship the new key beside the old one first, or run with key_reset if the old key is lost."
+              exit 1
+            fi
+          fi
         env:
           SUNBIRD_UPDATE_KEY: ${{ secrets.SUNBIRD_UPDATE_KEY }}
+          KEY_RESET: ${{ inputs.key_reset }}
       # Google Safe Browsing flagged the whole site for serving the unsigned
       # Windows launchers, so until they are signed they ship as release assets
       # only. version.json above keeps their CRCs and SHA-256s.

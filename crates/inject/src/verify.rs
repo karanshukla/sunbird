@@ -30,8 +30,9 @@ use sha2::{
 /// signed with the old key ships launchers that trust both, and fresh
 /// installs from it verify that same release. Once installed launchers have
 /// updated, a later release switches `SUNBIRD_UPDATE_KEY` to the new key and
-/// drops the old one from this file. A launcher that skipped the overlap
-/// release, or a lost key, needs a reinstall.
+/// drops the old one from this file. The site workflow refuses a release the
+/// live installer's keys can't verify, so the overlap can't be skipped. A
+/// launcher that missed it, or a lost key (`key_reset`), needs a reinstall.
 const UPDATE_KEYS: &str = include_str!("../update-key.pub");
 
 /// Whether `signature` (a `.minisig` file) is one trusted key's signature of
@@ -58,6 +59,23 @@ fn signed_by_any(keys_file: &str, manifest: &str, signature: &str) -> bool {
       PublicKey::from_base64(key)
          .is_ok_and(|key| key.verify(manifest.as_bytes(), &signature, false).is_ok())
    })
+}
+
+/// Whether loader stamp `offered` (`"loader"` in `version.json`, such as
+/// `2026.12.04.0009-2dfc98a`) is older than `installed`. A launcher refuses an
+/// older manifest even when it is signed, so a replayed release can't take it
+/// back to an older launcher, loader or key set. `0`, the stamp of loaders
+/// that predate them, is older than any dated one; a stamp that isn't dotted
+/// numbers never counts as older, nor blocks an update when installed.
+pub fn older(offered: &str, installed: &str) -> bool {
+   fn parts(stamp: &str) -> Option<Vec<u64>> {
+      let date = stamp.split('-').next()?;
+      date.split('.').map(|part| part.parse().ok()).collect()
+   }
+   match (parts(offered), parts(installed)) {
+      (Some(offered), Some(installed)) => offered < installed,
+      _ => false,
+   }
 }
 
 /// Lowercase hex SHA-256 of `bytes`.
@@ -137,6 +155,25 @@ mod tests {
       assert!(signed_by_any(&format!("{other}{KEY}"), MANIFEST, SIGNATURE));
       assert!(signed_by_any(&format!("{KEY}{other}"), MANIFEST, SIGNATURE));
       assert!(!signed_by_any("", MANIFEST, SIGNATURE));
+   }
+
+   #[test]
+   fn only_an_earlier_stamp_is_older() {
+      let now = "2026.12.04.0009-2dfc98a";
+      assert!(older("2026.12.03.0020-aaaaaaa", now));
+      assert!(older("2026.12.04.0008-bbbbbbb", now));
+      assert!(!older(now, now));
+      // The same build under another commit hash, and a newer one.
+      assert!(!older("2026.12.04.0009-ccccccc", now));
+      assert!(!older("2026.12.05.0001-ddddddd", now));
+      // Numbers, not text: 10 sorts after 9.
+      assert!(older("2026.9.30.0001-a", "2026.10.01.0001-b"));
+      // Loaders from before stamps report `0`.
+      assert!(older("0", now));
+      assert!(!older(now, "0"));
+      // Unreadable stamps never block an update.
+      assert!(!older("garbage", now));
+      assert!(!older(now, "garbage"));
    }
 
    #[test]

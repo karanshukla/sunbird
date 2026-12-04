@@ -638,6 +638,12 @@ mod windows {
       }
       let updated = site().and_then(|site| {
          let manifest = manifest(&site)?;
+         if let Some(offered) = loader_version(&manifest)
+            && let Ok(installed) = fs::read_to_string(home.join("version.txt"))
+            && crate::verify::older(offered, installed.trim())
+         {
+            return Err(Untrusted("version.json is older than the installed release").into());
+         }
          // A failed self-update never stops Discord from starting with this
          // launcher.
          if auto
@@ -662,11 +668,11 @@ mod windows {
          // A tampered or wrongly signed site is worth telling the user about,
          // unlike being offline, though Discord still starts with the loader
          // that's already installed.
-         Err(err) if err.downcast_ref::<Unsigned>().is_some() => {
+         Err(err) if err.downcast_ref::<Untrusted>().is_some() => {
             alert(&format!(
-               "Sunbird didn't update, because the update it was offered isn't signed by \
-                Sunbird's release key. Discord will start with the version you already \
-                have.\n\nDetails: {err}"
+               "Sunbird didn't update, because the update it was offered failed its \
+                checks. Discord will start with the version you already have.\n\nDetails: \
+                {err}"
             ));
             Ok(Some(dll))
          },
@@ -674,17 +680,18 @@ mod windows {
       }
    }
 
-   /// `version.json` failed its signature check (`manifest`).
+   /// `version.json` failed its signature check (`manifest`), or is older
+   /// than the installed release (`verify::older`).
    #[derive(Debug)]
-   struct Unsigned;
+   struct Untrusted(&'static str);
 
-   impl std::fmt::Display for Unsigned {
+   impl std::fmt::Display for Untrusted {
       fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-         f.write_str("version.json isn't signed by Sunbird's release key")
+         f.write_str(self.0)
       }
    }
 
-   impl std::error::Error for Unsigned {}
+   impl std::error::Error for Untrusted {}
 
    /// The site's `version.json`, once its `version.json.minisig` shows the
    /// release workflow signed it (`verify.rs`). A local test server from
@@ -696,7 +703,7 @@ mod windows {
             crate::http::text(&format!("{site}/version.json.minisig"), Duration::from_secs(10))
                .context("fetching version.json.minisig")?;
          if !crate::verify::signed(&manifest, &signature) {
-            return Err(Unsigned.into());
+            return Err(Untrusted("version.json isn't signed by Sunbird's release key").into());
          }
       }
       Ok(manifest)
